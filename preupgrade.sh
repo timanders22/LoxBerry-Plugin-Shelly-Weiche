@@ -8,7 +8,7 @@
 # Was das Upgrade ueberleben soll, muss also HIER gerettet werden, vor dem Loeschen, und zwar NEBEN die Ordner (Name
 # mit Punkt) - nicht nach /tmp. Bauform der Ecowitt-Weiche 0.9.38.
 #
-# Gesichert wird, was der Code schreibt (CLAUDE.md 3), nicht was das Archiv mitbringt:
+# Gesichert wird, was der Code schreibt (Hausregeln 3), nicht was das Archiv mitbringt:
 #   config/plugins/<ordner>/shelly.json   -> <ordner>.backup.json  (Aktionstoken, Haken, Geraete; nach INHALT)
 #   data/plugins/<ordner>/haus.json       -> <ordner>.haus.json     (die gemerkten haus/klima-Themen: Merker "war
 #                                                                    Anbieter" und Liste zum Abraeumen)

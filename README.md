@@ -1,10 +1,14 @@
 # Shelly-Weiche – LoxBerry-Plugin
 
-Fassung 0.9.3.
+Fassung 0.9.4.
 
 Shelly H&T Gen3 (Batteriefühler für Temperatur und Feuchte) melden sich mit eigenem MQTT am Broker des LoxBerry. Ihre Messwerte kommen als JSON-RPC-Benachrichtigung unter `<präfix>/events/rpc`, **nicht zurückbehalten** und nur in den kurzen Augenblicken, in denen das Gerät aufwacht. Wer später fragt, bekommt nichts; zurückbehalten ist nur `<präfix>/online`, und das steht im Schlaf auf `false`.
 
 Die Shelly-Weiche hört diese Meldungen mit, merkt sich je Gerät die letzten Werte und gibt sie – nur wenn Sie es einschalten, ab Werk aus – unter `haus/klima/<name>/…` an andere Plugins weiter (Raumklima, Sprachsteuerung, SignalBot). Dem Miniserver liefert sie nichts; das MQTT-Gateway abonniert die Themen der Geräte weiter wie bisher.
+
+## Neu in 0.9.4
+
+- Interne Verweise in Kommentaren vereinheitlicht; am Verhalten ändert sich nichts.
 
 ## Neu in 0.9.2
 
