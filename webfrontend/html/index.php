@@ -22,6 +22,8 @@
  * (c) Shelly-Weiche Plugin Authors - MIT-Lizenz
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 require_once __DIR__ . '/sw_lib.php';
 
 function sw_ep_ende($code, $zeile, $grund)

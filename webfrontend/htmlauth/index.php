@@ -14,6 +14,8 @@
      im Archiv    <plugin>/webfrontend/htmlauth/index.php
                   <plugin>/webfrontend/html/sw_lib.php
    Vorrang hat die Umgebungsvariable, die LoxBerry selbst setzt. */
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('g_ein' => 1, 'g_name' => 1, 'g_praefix' => 1, 'g_weg' => 1));
 $sw_kandidaten = array();
 $sw_html = getenv('LBPHTMLDIR');
 if ($sw_html !== false && $sw_html !== '') {
@@ -53,7 +55,7 @@ if ($sw_lb !== '' && is_file($sw_lb . '/libs/phplib/loxberry_system.php')) {
 }
 
 /* ---------- Reiter: Positivliste, ids und Leiste gehoeren zusammen; die Leiste steht unten ausgeschrieben ---------- */
-$sw_reiter = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
+$sw_reiter = array('tab-settings', 'tab-schaubild', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
 $sw_tab = 'tab-settings';
 if (isset($_POST['activetab']) && is_string($_POST['activetab']) && in_array($_POST['activetab'], $sw_reiter, true)) {
     $sw_tab = $_POST['activetab'];
@@ -66,7 +68,12 @@ $sw_cfg = sw_config();
 $sw_meldung = '';
 $sw_hinweise = array();
 $sw_fehler = array();
+$sw_ein = null;
 $sw_post = isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST';
+
+$sw_bild = require __DIR__ . '/schaubild_linie.php';
+$sw_sb_felder = sw_fmt() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$sw_post) { schaubild_abruf($sw_bild, $sw_sb_felder); }
 
 /* Das Ergebnis der vorigen Anfrage (Einmalmeldung) - NUR beim GET gelesen. */
 if (!$sw_post) {
@@ -81,6 +88,7 @@ if (!$sw_post) {
         if (isset($sw_einmal['fehler']) && is_array($sw_einmal['fehler'])) {
             $sw_fehler = array_values($sw_einmal['fehler']);
         }
+        sw_eingaben(isset($sw_einmal['eingaben']) ? $sw_einmal['eingaben'] : null);
     }
 }
 
@@ -94,6 +102,13 @@ if ($sw_wache !== '') {
         $_POST['activetab'] = $sw_reiter_merk;
     }
     $sw_fehler[] = $sw_wache;
+}
+
+if ($sw_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($sw_sb_ok, $sw_sb_satz) = schaubild_absenden($sw_bild, $_POST);
+    if ($sw_sb_ok) { $sw_meldung = $sw_sb_satz; } else { $sw_fehler[] = $sw_sb_satz; }
+    $sw_tab = 'tab-schaubild';
+    $sw_cfg = sw_config();
 }
 
 /* Ein Formularfeld als Zeichenkette, am Rand gekuerzt; ein Feld (name[]=) ergibt '' statt "Array". */
@@ -144,6 +159,7 @@ if ($sw_post && isset($_POST['speichern'])) {
     if ($sw_roh !== '' && $sw_roh !== (string) $sw_cfg['token'] && !sw_token_taugt($sw_roh)) {
         $sw_fehler[] = array('kopf' => sw_t('TEXT.NICHT_GESPEICHERT'),
                              'punkte' => array(sprintf(sw_t('TEXT.TOKEN_UNGUELTIG'), strlen($sw_roh))));
+        $sw_ein = sw_eingaben_sammeln('settings', $_POST, array('token'));
     } else {
         if ($sw_roh !== '') {
             $sw_neu['token'] = $sw_roh;
@@ -182,10 +198,12 @@ if ($sw_post && isset($_POST['token_weg'])) {
 if ($sw_post && isset($_POST['mqtt_speichern'])) {
     $sw_neu = $sw_cfg;
     $sw_mangel = array();
+    $sw_falsch = array();
     $sw_neu['haus_klima_ein'] = empty($_POST['haus_klima_ein']) ? 0 : 1;
     $sw_roh = sw_feld('abo_zusatz');
     if (!sw_abo_taugt($sw_roh)) {
         $sw_mangel[] = sprintf(sw_t('MQTT.ABO_UNGUELTIG'), sw_kurz($sw_roh, 100));
+        $sw_falsch[] = 'abo_zusatz';
     } else {
         $sw_neu['abo_zusatz'] = $sw_roh;
     }
@@ -195,6 +213,7 @@ if ($sw_post && isset($_POST['mqtt_speichern'])) {
     $sw_neu['meldung'] = meld_formular_lesen($_POST, isset($sw_cfg['meldung']) ? $sw_cfg['meldung'] : null, sw_meld_anlaesse(),
                                              $sw_mm, $sw_mb, sw_meld_k(), sw_meld_haken_vorgabe());
     foreach ($sw_mm as $sw_m1) { $sw_mangel[] = $sw_m1['text']; }
+    $sw_falsch = array_merge($sw_falsch, $sw_mb);
     $sw_bekannt = array();
     foreach (sw_zeilen($sw_cfg, $sw_stand) as $sw_z) {
         $sw_bekannt[$sw_z['praefix']] = true;
@@ -221,11 +240,14 @@ if ($sw_post && isset($_POST['mqtt_speichern'])) {
         $sw_n = (isset($sw_nl[$sw_i]) && is_string($sw_nl[$sw_i])) ? trim($sw_nl[$sw_i]) : '';
         $sw_liste[] = array('praefix' => $sw_pr, 'name' => $sw_n, 'ein' => empty($sw_el[$sw_i]) ? 0 : 1);
     }
-    foreach (sw_geraete_pruefen($sw_liste) as $sw_x) {
+    $sw_gf = array();
+    foreach (sw_geraete_pruefen($sw_liste, $sw_gf) as $sw_x) {
         $sw_mangel[] = $sw_x;
     }
+    foreach ($sw_gf as $sw_i) { $sw_falsch[] = 'g:' . $sw_liste[$sw_i]['praefix']; }
     if ($sw_mangel) {
         $sw_fehler[] = array('kopf' => sw_t('TEXT.NICHT_GESPEICHERT'), 'punkte' => $sw_mangel);
+        $sw_ein = sw_eingaben_sammeln('mqtt', $_POST, $sw_falsch, $sw_cfg['token']);
     } else {
         $sw_neu['geraete'] = sw_geraete_normal($sw_liste);
         if (sw_config_speichern($sw_neu)) {
@@ -327,14 +349,15 @@ if ($sw_post && sicherung_lade_eingang($_POST) !== '') {
    Jeder POST endet mit 303 auf index.php?form=<reiter>; das Ergebnis reist als Einmalmeldung. Laesst sie sich nicht
    ablegen, wird die Seite gleich gezeigt, mit einem Hinweis. */
 if ($sw_post) {
-    if (sw_einmal_schreiben(array('meldung' => $sw_meldung, 'hinweise' => $sw_hinweise, 'fehler' => $sw_fehler))) {
+    if (sw_einmal_schreiben(array('meldung' => $sw_meldung, 'hinweise' => $sw_hinweise, 'fehler' => $sw_fehler, 'eingaben' => $sw_ein))) {
         header('Location: index.php?form=' . rawurlencode(substr($sw_tab, 4)), true, 303);
         exit;
     }
     $sw_hinweise[] = sw_t('TEXT.EINMAL_FEHLT');
+    sw_eingaben($sw_ein);
 }
 
-$sw_zl = sw_zeilen($sw_cfg, $sw_stand);
+$sw_zl = sw_zeilen_eingaben(sw_zeilen($sw_cfg, $sw_stand));
 $sw_takt = sw_takt_lesen();
 $sw_hlauf = sw_haus_lauf_lesen();
 $sw_host = sw_rechner();
@@ -391,6 +414,14 @@ function sw_wert_anzeige(array $g, $feld, $art)
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -452,6 +483,7 @@ function sw_wert_anzeige(array $g, $feld, $art)
   width: 100%; max-width: 520px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px;
   font-size: 0.95em; box-sizing: border-box; }
 .sm-wrap table input[type=text] { max-width: none; }
+.sm-wrap input.sm-beanstandet { border: 2px solid #c62828 !important; background-color: #fff5f5; }
 .sm-wrap input[type=checkbox] { width: 17px; height: 17px; margin: 0; vertical-align: middle; }
 .sm-log { background: #1e1e1e; color: #d4d4d4; font-family: Consolas, "Courier New", monospace;
     font-size: 0.82em; padding: 12px; border-radius: 8px; max-height: 480px; overflow: auto; white-space: pre-wrap; }
@@ -502,6 +534,8 @@ foreach (array('a', 'b') as $sw_pl) {
 <div class="sm-tabs">
 	<a class="sm-tab<?= $sw_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"
 	   href="index.php?form=settings"><?= sw_e(sw_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $sw_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"
+	   href="index.php?form=schaubild"><?= sw_e(sw_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $sw_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"
 	   href="index.php?form=mqtt">MQTT</a>
 	<a class="sm-tab<?= $sw_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"
@@ -549,7 +583,7 @@ foreach ($sw_gl as $sw_pr => $sw_g) {
   <input data-role="none" type="hidden" name="activetab" value="tab-settings">
   <div class="sm-feld">
     <label><?= sw_e(sw_t('TEXT.L_TOKEN')) ?></label>
-    <input data-role="none" type="text" name="token" value="<?= sw_e($sw_cfg['token']) ?>" maxlength="64" autocomplete="off">
+    <input data-role="none" type="text" name="token"<?= sw_ein_marke('token') ?> value="<?= sw_e($sw_cfg['token']) ?>" maxlength="64" autocomplete="off">
     <p class="sm-hilfe"><?= sw_t('TEXT.H_TOKEN_HILFE') ?></p>
   </div>
   <div class="sm-knopfreihe">
@@ -586,6 +620,12 @@ foreach ($sw_gl as $sw_pr => $sw_g) {
 <div class="sm-legende"><span><i class="sm-punkt sm-b-aktion"></i> <?= sw_e(sw_t('LEGENDE.AKTION')) ?></span> <span><i class="sm-punkt sm-b-lesen"></i> <?= sw_e(sw_t('LEGENDE.LESEN')) ?></span></div>
 </div>
 
+<!-- ================= Schaubild ================= -->
+<div class="sm-seite<?= $sw_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= sw_e(sw_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($sw_bild, $sw_sb_felder) ?>
+</div>
+
 <!-- ================= MQTT ================= -->
 <?php $sw_gw = sw_mqtt_gateway(); ?>
 <div class="sm-seite<?= $sw_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" id="tab-mqtt">
@@ -595,7 +635,7 @@ foreach ($sw_gl as $sw_pr => $sw_g) {
   <?= sw_fmt() ?>
   <input data-role="none" type="hidden" name="activetab" value="tab-mqtt">
   <div class="sm-feld">
-    <label><input data-role="none" type="checkbox" name="haus_klima_ein" value="1"<?= !empty($sw_cfg['haus_klima_ein']) ? ' checked' : '' ?>>
+    <label><input data-role="none" type="checkbox" name="haus_klima_ein" value="1"<?= sw_ein_haken('haus_klima_ein', !empty($sw_cfg['haus_klima_ein'])) ? ' checked' : '' ?>>
       <?= sw_e(sw_t('HAUS.L_EIN')) ?></label>
     <p class="sm-hilfe"><?= sw_t('HAUS.H_EIN') ?></p>
   </div>
@@ -611,9 +651,9 @@ foreach ($sw_gl as $sw_pr => $sw_g) {
     $sw_da = isset($sw_stand['geraete'][$sw_z['praefix']]); ?>
     <tr><td><input data-role="none" type="checkbox" name="g_ein[<?= (int) $sw_i ?>]" value="1"<?= $sw_z['ein'] ? ' checked' : '' ?>></td>
         <td class="sm-mono"><input data-role="none" type="hidden" name="g_praefix[<?= (int) $sw_i ?>]" value="<?= sw_e($sw_z['praefix']) ?>"><?= sw_e($sw_z['praefix']) ?></td>
-        <td><input data-role="none" type="text" name="g_name[<?= (int) $sw_i ?>]" value="<?= sw_e($sw_z['name']) ?>" maxlength="40"></td>
+        <td><input data-role="none" type="text" name="g_name[<?= (int) $sw_i ?>]"<?= sw_ein_marke('g:' . $sw_z['praefix']) ?> value="<?= sw_e($sw_z['name']) ?>" maxlength="40"></td>
         <td><?= sw_e(sw_t($sw_z['neu'] ? 'HAUS.LAGE_NEU' : ($sw_da ? 'HAUS.LAGE_GESPEICHERT' : 'HAUS.LAGE_UNGESEHEN'))) ?></td>
-        <td><?php if (!$sw_z['neu']) { ?><input data-role="none" type="checkbox" name="g_weg[<?= (int) $sw_i ?>]" value="1"><?php } else { ?>-<?php } ?></td></tr>
+        <td><?php if (!$sw_z['neu']) { ?><input data-role="none" type="checkbox" name="g_weg[<?= (int) $sw_i ?>]" value="1"<?= $sw_z['weg'] ? ' checked' : '' ?>><?php } else { ?>-<?php } ?></td></tr>
 <?php } ?>
   </table>
   </div>
@@ -621,10 +661,10 @@ foreach ($sw_gl as $sw_pr => $sw_g) {
   <p class="sm-hilfe"><?= sw_t('HAUS.H_NAME') ?></p>
   <div class="sm-feld">
     <label><?= sw_e(sw_t('MQTT.L_ABO')) ?></label>
-    <input data-role="none" type="text" name="abo_zusatz" value="<?= sw_e($sw_cfg['abo_zusatz']) ?>" maxlength="100" placeholder="haus/+/+/events/rpc">
+    <input data-role="none" type="text" name="abo_zusatz"<?= sw_ein_marke('abo_zusatz') ?> value="<?= sw_e(sw_ein_wert('abo_zusatz', $sw_cfg['abo_zusatz'])) ?>" maxlength="100" placeholder="haus/+/+/events/rpc">
     <p class="sm-hilfe"><?= sw_t('MQTT.H_ABO') ?></p>
   </div>
-  <?= sw_meld_form_html($sw_cfg) ?>
+  <?= sw_meld_form_html($sw_cfg, array('w' => 'sw_ein_wert', 'm' => 'sw_ein_marke', 'c' => 'sw_ein_haken')) ?>
   <div class="sm-knopfreihe">
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="mqtt_speichern" value="1"><?= sw_e(sw_t('MQTT.K_SPEICHERN')) ?></button>
   </div>
@@ -753,6 +793,7 @@ $sw_quelle = (string) @file_get_contents(__FILE__);
 $sw_zeilen_t = array();
 $sw_zeilen_t[] = array(sw_t('TEST.Z_KONF'), sw_pruef_konfiguration(sw_config_zustand()));
 $sw_zeilen_t[] = array(sw_t('TEST.Z_FORM'), sw_pruef_formulare($sw_quelle));
+$sw_zeilen_t[] = array(sw_t('TEST.Z_EINGABEN'), sw_pruef_eingaben());
 preg_match_all('/data-ziel="(tab-[a-z]+)"/', $sw_quelle, $sw_m1);
 preg_match_all('/class="sm-seite[^"]*"[^>]*id="(tab-[a-z]+)"/', $sw_quelle, $sw_m2);
 /* Dazu (VORLAGE_hausstandard.css.html, 20.08.2026): setzen Leiste UND Bereiche sm-active serverseitig? Die
@@ -775,6 +816,8 @@ $sw_alt_t = sw_rueckspiel_altwerte($sw_cfg);
 $sw_zeilen_t[] = array(sw_t('TEST.Z_SICHERUNG'), $sw_alt_t ? array('fehl', sprintf(sw_t('TEXT.SICH_ALTWERT'), implode(', ', $sw_alt_t)))
     : array('ok', sw_t('TEST.SICHERUNG_OK')));
 $sw_zeilen_t[] = array(sw_t('TEST.Z_HAUS'), sw_pruef_haus($sw_cfg, $sw_offen));
+list($sw_sb_ok, $sw_sb_satz) = schaubild_pruefzeile($sw_bild);
+$sw_zeilen_t[] = array(sw_t('SCHAUBILD.PRUEFUNG'), array($sw_sb_ok ? 'ok' : 'fehl', $sw_sb_satz));
 /* 0.9.2: Lade-Beanstandungen (Regeln/05, Sicherungsmodul 1.3.0) - rot, solange ein gespeicherter Wert beim Laden nicht so
    gilt, wie er gespeichert ist. */
 $sw_lb = sw_lade_b(false);
@@ -836,6 +879,7 @@ foreach ($sw_zeilen_t as $sw_zt) {
 	zeige(<?= json_encode($sw_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($sw_rahmen) {
     LBWeb::lbfooter();

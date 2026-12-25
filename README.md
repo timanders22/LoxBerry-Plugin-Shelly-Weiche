@@ -1,10 +1,19 @@
 # Shelly-Weiche – LoxBerry-Plugin
 
-Fassung 0.9.4.
+Fassung 0.9.5.
 
 Shelly H&T Gen3 (Batteriefühler für Temperatur und Feuchte) melden sich mit eigenem MQTT am Broker des LoxBerry. Ihre Messwerte kommen als JSON-RPC-Benachrichtigung unter `<präfix>/events/rpc`, **nicht zurückbehalten** und nur in den kurzen Augenblicken, in denen das Gerät aufwacht. Wer später fragt, bekommt nichts; zurückbehalten ist nur `<präfix>/online`, und das steht im Schlaf auf `false`.
 
 Die Shelly-Weiche hört diese Meldungen mit, merkt sich je Gerät die letzten Werte und gibt sie – nur wenn Sie es einschalten, ab Werk aus – unter `haus/klima/<name>/…` an andere Plugins weiter (Raumklima, Sprachsteuerung, SignalBot). Dem Miniserver liefert sie nichts; das MQTT-Gateway abonniert die Themen der Geräte weiter wie bisher.
+
+## Neu in 0.9.5
+
+- **Neuer Reiter „Schaubild“:** Er zeigt den Weg von den Geräten über die Weiche nach `haus/klima`, je Gerät eine Karte mit den letzten Werten und dem Rest der Frist von 4 h 30 min. Ein Weg, auf dem länger nichts kam, ist grau.
+- **Berichtigt – Eingaben gehen nicht mehr verloren:** Wird das Formular im Reiter *MQTT* oder *Einstellungen* wegen einer falschen Angabe nicht gespeichert, bleiben alle Eingaben stehen, und das betroffene Feld ist rot markiert. Das Aktionstoken ist davon ausgenommen und muss neu eingegeben werden.
+- Reiter *Test*: Eine neue Zeile prüft, dass die Eingaben erhalten bleiben und das Aktionstoken nicht mitgenommen wird.
+- **Berichtigt – Entfernen eines anderen Plugins:** LoxBerry ruft beim Entfernen eines Plugins auch die Entfernungsskripte der Plugins auf, deren Name gleich beginnt. Dieses Plugin prüft jetzt, ob es selbst gemeint ist, und tut sonst nichts.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
 
 ## Neu in 0.9.4
 

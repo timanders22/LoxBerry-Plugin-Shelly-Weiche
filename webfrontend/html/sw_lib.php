@@ -4,6 +4,7 @@
  * schuetzt sich selbst gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit 0.9.2)
+require_once __DIR__ . '/schaubild.php';
 /**
  * Shelly-Weiche - gemeinsamer Unterbau
  *
@@ -159,6 +160,7 @@ function sw_vorgaben()
 {
     return array(
         'token'          => '',
+        'schaubild'      => schaubild_vorgaben(),
         'haus_klima_ein' => 0,
         'abo_zusatz'     => '',
         'geraete'        => array(),
@@ -255,9 +257,10 @@ function sw_abo_taugt($a)
  * eingeschalteten, hoechstens SW_GERAETE_MAX Eintraege. Rueckgabe: Liste der Beanstandungen (leer = in Ordnung).
  * Alle Beanstandungen werden gesammelt, nicht die erste.
  */
-function sw_geraete_pruefen($liste)
+function sw_geraete_pruefen($liste, &$falsch = null)
 {
     $m = array();
+    $falsch = array();
     if (!is_array($liste) || ($liste !== array() && array_keys($liste) !== range(0, count($liste) - 1))) {
         return array(sw_t('GERAET.KEINE_LISTE'));
     }
@@ -287,6 +290,7 @@ function sw_geraete_pruefen($liste)
             $praefixe[$e['praefix']] = true;
         }
         if (!sw_haus_name_taugt($e['name'])) {
+            $falsch[] = $i;
             $vor = is_string($e['name']) ? sw_haus_name($e['name']) : '';
             $m[] = sprintf(sw_t('HAUS.NAME_UNGUELTIG'), $wer, sw_wert_zeigen($e['name']),
                 sw_haus_name_taugt($vor) ? $vor : '-');
@@ -296,6 +300,7 @@ function sw_geraete_pruefen($liste)
             $m[] = sprintf(sw_t('GERAET.EIN_UNGUELTIG'), $wer);
         } elseif ($ein === 1 && is_string($e['name'])) {
             if (isset($namen[$e['name']])) {
+                $falsch[] = $i;
                 $m[] = sprintf(sw_t('HAUS.NAME_DOPPELT'), $wer, $e['name']);
             }
             $namen[$e['name']] = true;
@@ -321,6 +326,7 @@ function sw_geraete_normal(array $liste)
  */
 function sw_wert_pruefen($k, $w)
 {
+    if ($k === 'schaubild') { return schaubild_block_ok($w) ? array(true, $w, '') : array(false, null, sw_t('SCHAUBILD.BLOCK_FORM')); }
     $ok = false;
     $wert = null;
     $grund = '';
@@ -735,6 +741,7 @@ function sw_sicherung_beschreibung()
         'schluessel' => array(
             'geraete' => sicherung_liste(array('praefix', 'name', 'ein'), 'praefix'),
             'meldung' => meld_sicherung_knoten(sw_meld_anlaesse(), sw_meld_k()),     // 0.9.2: fehlt -> behalten
+            'schaubild' => schaubild_sicherung_knoten(array('t' => 'sw_t')),
             'haus_klima_ein' => array('wandeln' => function ($w) {
                 list(, $v) = sw_wert_pruefen('haus_klima_ein', $w);
                 return $v;
@@ -955,6 +962,90 @@ function sw_einmal_lesen()
         return null;
     }
     return $d;
+}
+
+/**
+ * Die Eingaben eines beanstandeten Formulars fuer die Einmalmeldung, ohne jedes Token: array('form', 'werte',
+ * 'geraete' => Praefix => array(name, ein, weg), 'falsch' => Feldnamen). Ein Wert mit mehr als 200 Byte, ohne gueltiges
+ * UTF-8 oder mit dem Aktionstoken darin reist nicht mit; das Feld zeigt dann den gespeicherten Stand.
+ */
+function sw_eingaben_sammeln($form, array $post, array $falsch, $token = '')
+{
+    $ok = function ($w) use ($token) {
+        return is_string($w) && strlen($w) <= 200 && preg_match('//u', $w) === 1
+            && ((string) $token === '' || strpos($w, (string) $token) === false);
+    };
+    $e = array('form' => (string) $form, 'werte' => array(), 'geraete' => array(), 'falsch' => array_values(array_unique($falsch)));
+    if ($form !== 'mqtt') { return $e; }
+    foreach ($post as $k => $w) {
+        if (preg_match('/\\A(haus_klima_ein|abo_zusatz|meld_[a-z0-9_]{1,40})\\z/', (string) $k) && $ok($w)) { $e['werte'][$k] = $w; }
+    }
+    $p = isset($post['g_praefix']) && is_array($post['g_praefix']) ? array_slice($post['g_praefix'], 0, SW_GERAETE_MAX, true) : array();
+    foreach ($p as $i => $pr) {
+        if (!$ok($pr) || !sw_praefix_taugt($pr)) { continue; }
+        $n = isset($post['g_name'][$i]) && $ok($post['g_name'][$i]) ? $post['g_name'][$i] : null;
+        $e['geraete'][$pr] = array('name' => $n, 'ein' => empty($post['g_ein'][$i]) ? 0 : 1, 'weg' => empty($post['g_weg'][$i]) ? 0 : 1);
+    }
+    return $e;
+}
+
+/** Die Eingaben annehmen (aus der Einmalmeldung oder derselben Anfrage); ohne Argument der Stand oder null. */
+function sw_eingaben($setzen = null)
+{
+    static $ein = null;
+    if (is_array($setzen) && isset($setzen['form'], $setzen['werte'], $setzen['geraete'], $setzen['falsch'])
+        && is_string($setzen['form']) && is_array($setzen['werte']) && is_array($setzen['geraete']) && is_array($setzen['falsch'])) {
+        $ein = $setzen;
+    }
+    return $ein;
+}
+
+/** Der Wert eines Textfelds des Reiters MQTT: die beanstandete Eingabe, sonst der gespeicherte. */
+function sw_ein_wert($name, $wert)
+{
+    $e = sw_eingaben();
+    return $e !== null && $e['form'] === 'mqtt' && isset($e['werte'][$name]) && is_string($e['werte'][$name]) ? $e['werte'][$name] : $wert;
+}
+
+/** Dasselbe fuer einen Haken: im beanstandeten Formular heisst ein fehlendes Feld "aus". */
+function sw_ein_haken($name, $wert)
+{
+    $e = sw_eingaben();
+    return $e !== null && $e['form'] === 'mqtt' ? !empty($e['werte'][$name]) : (bool) $wert;
+}
+
+/** Das Merkmal am beanstandeten Feld. */
+function sw_ein_marke($name)
+{
+    $e = sw_eingaben();
+    return $e !== null && in_array((string) $name, $e['falsch'], true) ? ' class="sm-beanstandet" aria-invalid="true"' : '';
+}
+
+/** Die Zeilen der Geraetetabelle mit den Eingaben eines beanstandeten Formulars. */
+function sw_zeilen_eingaben(array $zeilen)
+{
+    $e = sw_eingaben();
+    foreach ($zeilen as $i => $z) {
+        $zeilen[$i]['weg'] = 0;
+        $g = $e !== null && isset($e['geraete'][$z['praefix']]) ? $e['geraete'][$z['praefix']] : null;
+        if (!is_array($g)) { continue; }
+        if (isset($g['name']) && is_string($g['name'])) { $zeilen[$i]['name'] = $g['name']; }
+        $zeilen[$i]['ein'] = empty($g['ein']) ? 0 : 1;
+        $zeilen[$i]['weg'] = empty($g['weg']) ? 0 : 1;
+    }
+    return $zeilen;
+}
+
+/** Reiter Test: bleiben die Eingaben eines beanstandeten Formulars erhalten, und reist kein Token mit? */
+function sw_pruef_eingaben()
+{
+    $t = str_repeat('Ab3', 8);
+    $e = sw_eingaben_sammeln('mqtt', array('abo_zusatz' => 'kein thema', 'token' => $t, 'haus_klima_ein' => '1', 'meld_sperre_min' => 'x' . $t,
+        'g_praefix' => array('shelly/probe'), 'g_name' => array('Name mit Leerzeichen'), 'g_ein' => array('1')), array('abo_zusatz', 'g:shelly/probe'), $t);
+    $gut = isset($e['werte']['abo_zusatz'], $e['werte']['haus_klima_ein']) && $e['werte']['abo_zusatz'] === 'kein thema'
+        && isset($e['geraete']['shelly/probe']) && $e['geraete']['shelly/probe'] === array('name' => 'Name mit Leerzeichen', 'ein' => 1, 'weg' => 0)
+        && $e['falsch'] === array('abo_zusatz', 'g:shelly/probe') && strpos((string) json_encode($e), $t) === false;
+    return array($gut ? 'ok' : 'fehl', sw_t($gut ? 'TEST.EINGABEN_OK' : 'TEST.EINGABEN_FEHL'));
 }
 
 /** Ein Alter in Worten. */
@@ -2821,7 +2912,7 @@ function sw_meld_test()
 }
 
 /** Der Block im Einstellungsformular (unter den Ansage-Regeln, im selben Formular), mit Lage und Knopf. */
-function sw_meld_form_html($cfg = null)
+function sw_meld_form_html($cfg = null, array $h = array())
 {
     if ($cfg === null) { $cfg = sw_config(false); }
     $e = function ($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); };
@@ -2831,7 +2922,7 @@ function sw_meld_form_html($cfg = null)
      * loest den ersten Absendeknopf des Formulars aus; sie soll speichern wie bisher, nicht die Testmeldung senden. */
     $o[] = '<button data-role="none" type="submit" name="mqtt_speichern" value="1" tabindex="-1" aria-hidden="true" style="position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden"></button>';
     $o[] = '<h3>' . $e(meld_t('TITEL', $k)) . '</h3>';
-    $o[] = meld_formular_html(sw_meld_block($cfg), sw_meld_anlaesse(), array(), $k);
+    $o[] = meld_formular_html(sw_meld_block($cfg), sw_meld_anlaesse(), $h, $k);
     list(, $lage) = meld_pruefzeile(sw_meld_block($cfg), sw_meld_bean($cfg), $k);
     $o[] = '<div class="sm-hilfe">' . $e(meld_t('F_TEST', $k) . ' ' . $lage) . '</div>';
     $o[] = '<div class="sm-knopfreihe"><button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="meld_test" value="1">'
