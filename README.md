@@ -1,10 +1,17 @@
 # Shelly-Weiche – LoxBerry-Plugin
 
-Fassung 0.9.5.
+Fassung 0.9.6.
 
 Shelly H&T Gen3 (Batteriefühler für Temperatur und Feuchte) melden sich mit eigenem MQTT am Broker des LoxBerry. Ihre Messwerte kommen als JSON-RPC-Benachrichtigung unter `<präfix>/events/rpc`, **nicht zurückbehalten** und nur in den kurzen Augenblicken, in denen das Gerät aufwacht. Wer später fragt, bekommt nichts; zurückbehalten ist nur `<präfix>/online`, und das steht im Schlaf auf `false`.
 
 Die Shelly-Weiche hört diese Meldungen mit, merkt sich je Gerät die letzten Werte und gibt sie – nur wenn Sie es einschalten, ab Werk aus – unter `haus/klima/<name>/…` an andere Plugins weiter (Raumklima, Sprachsteuerung, SignalBot). Dem Miniserver liefert sie nichts; das MQTT-Gateway abonniert die Themen der Geräte weiter wie bisher.
+
+## Neu in 0.9.6
+
+- **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: die Einstellungen, der Minutentakt mit dem Lauscher, die Verbindung zum MQTT-Broker, ob jedes angehakte Gerät in den letzten viereinhalb Stunden gemessen hat und ob seine Batterie fast leer ist. Zu sehen ist das in LoxBerry unter *Healthcheck*.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
 
 ## Neu in 0.9.5
 

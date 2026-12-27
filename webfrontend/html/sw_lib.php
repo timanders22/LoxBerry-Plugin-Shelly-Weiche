@@ -5,6 +5,7 @@
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit 0.9.2)
 require_once __DIR__ . '/schaubild.php';
+require_once __DIR__ . '/gesund.php';
 /**
  * Shelly-Weiche - gemeinsamer Unterbau
  *
@@ -826,7 +827,10 @@ function sw_sprachdatei()
     $lang = 'de';
     $lb = sw_paths()['lbhome'];
     $g = $lb !== '' ? $lb . '/config/system/general.json' : '';
-    if ($g !== '' && is_file($g)) {
+    $env = strtolower(substr((string) getenv('LBLANG'), 0, 2));   // Vorrang (Regeln/03); setzt auch der Healthcheck
+    if ($env === 'de' || $env === 'en') {
+        $lang = $env;
+    } elseif ($g !== '' && is_file($g)) {
         $d = json_decode((string) @file_get_contents($g), true);
         if (isset($d['Base']['Lang']) && $d['Base']['Lang'] === 'en') {
             $lang = 'en';
@@ -1089,7 +1093,7 @@ function sw_marke_frisch($marke)
         return false;
     }
     $alter = time() - (int) $t;
-    return $alter >= 0 && $alter < SW_MARKE_FRIST;
+    return $alter >= -300 && $alter < SW_MARKE_FRIST;
 }
 
 /** Der Port des LoxBerry-Webservers (general.json), sonst 80. */
@@ -1123,8 +1127,7 @@ function sw_mqtt_gateway()
     }
     $aus['gefunden'] = 1;
     $aus['fassung'] = (isset($m['Gatewayversion']) && is_numeric($m['Gatewayversion'])) ? (int) $m['Gatewayversion'] : 1;
-    $aus['autostart'] = (isset($m['Gatewayautostart'])
-        && in_array((string) $m['Gatewayautostart'], array('1', 'true'), true)) ? 1 : 0;
+    $aus['autostart'] = gesund_autostart(isset($m['Gatewayautostart']) ? $m['Gatewayautostart'] : null) ? 1 : 0;
     return $aus;
 }
 
@@ -2813,6 +2816,57 @@ function sw_pruef_meldetakt(array $stand)
         return array('hinweis', sprintf(sw_t('TEST.TAKT_STILL'), $still, $n, (int) (SW_STUMM / 60)));
     }
     return array('ok', sprintf(sw_t('TEST.TAKT_OK'), $n, $max > 0 ? sw_alter_text($max) : '-'));
+}
+
+/** Lage fuer den Healthcheck (gesund.php): Minutentakt, Lauscher, Broker und die Geraete mit Haken. Schreibt nichts. */
+function sw_gesund_lage()
+{
+    $c = sw_config(false);
+    $falsch = $c === null ? array() : array_column(sw_lade_beanstandungen($c, false), 'feld');
+    $liste = $c === null ? array() : sw_haus_zuordnung($c)[0];
+    $an = $c !== null && !empty($c['haus_klima_ein']);
+    $stand = sw_geraete_lesen();
+    $jetzt = time();
+    $alter = -1;
+    $b = array();
+    if ($falsch) { $b[] = array(4, sw_t('GESUND.UNGUELTIG')); }
+    if (!$liste) {
+        if (!$falsch) {
+            $b[] = array(6, sw_t($c === null ? 'GESUND.SEITE' : (!$stand['geraete'] ? 'GESUND.KEINS' : ($an ? 'GESUND.OHNE_HAKEN' : 'GESUND.AUS'))));
+        }
+    } else {
+        $t = sw_takt_lesen();
+        $start = array(0);
+        foreach (sw_lauscher_lesen() as $l) { $start[] = isset($l['start']) ? (int) $l['start'] : 0; }
+        $ts = min(max($start), empty($t['ts']) ? 0 : (int) $t['ts']);
+        $b[] = gesund_b_alter('LAUF', $ts > 0 ? max(0, $jetzt - $ts) : -1, 5 * SW_TAKT_ALT, SW_TAKT_ALT);
+        $lauf = sw_haus_lauf_lesen();
+        $weg = !empty($lauf['sitzung']['lage']) && $lauf['sitzung']['lage'] !== 'ok';
+        // voll_ts wird bei erreichbarem Broker spaetestens alle SW_VOLL s neu.
+        $lage = $weg ? gesund_b_alter('WERTE', empty($lauf['voll_ts']) ? -1 : max(0, $jetzt - (int) $lauf['voll_ts']), 2 * SW_VOLL) : null;
+        if ($lage !== null) { $b[] = array($lage[0], sw_t('GESUND.BROKER')); }
+        if (!empty($lauf['konflikte'])) { $b[] = array(4, sw_t('GESUND.FREMD')); }
+        $still = array();
+        $leer = array();
+        foreach ($liste as $e) {
+            $g = isset($stand['geraete'][$e['praefix']]) ? $stand['geraete'][$e['praefix']] : array();
+            $a = max(0, $jetzt - (empty($g['empfang']) ? $stand['start'] : (int) $g['empfang']));
+            $alter = $alter < 0 ? $a : min($alter, $a);
+            if ($a > SW_STUMM) { $still[] = $e['name']; }
+            elseif (isset($g['batterie']) && is_numeric($g['batterie']) && $g['batterie'] < 20) { $leer[] = $e['name']; }
+        }
+        if (!$weg && $still) {
+            $lage = gesund_b_alter('MESSUNG', $alter, SW_STUMM);
+            if (count($liste) === 1 || count($still) < count($liste)) {
+                $lage = gesund_b_stumm($still);
+                if (gesund_laufzeit() >= 0 && gesund_laufzeit() <= SW_STUMM) { $lage[0] = 6; }
+            }
+            $b[] = $lage;
+        }
+        if ($leer) { $b[] = array(6, sprintf(sw_t('GESUND.BATTERIE'), gesund_aufzaehlung($leer))); }
+    }
+    return array('bereit' => $liste || $falsch, 'befunde' => $b, 'gut' => gesund_gut('MESSUNG', $alter),
+        'mqtt' => $an ? 'broker' : '', 'haken' => null);
 }
 
 /* ---------------- Statusmeldungen an SignalBot (0.9.2, gemeinsames Modul meldung.php) ----------------
