@@ -78,6 +78,8 @@ define('SW_LAUSCH_NACHLAUF', 8);
 define('SW_LAUSCH_MAX', 75);
 /** Alle so viele Sekunden ein PINGREQ (Keepalive der Sitzung 60 s). */
 define('SW_LAUSCH_PING', 30);
+/** Ein Ausfall des Brokers wird erst ab dieser Dauer (s) gemeldet. */
+define('SW_BROKER_WEG', 300);
 /** Hoechstens so viele Geraete werden gemerkt und in der Oberflaeche gefuehrt. */
 define('SW_GERAETE_MAX', 64);
 /** Groesste Nutzlast, die ausgewertet wird (Byte); groessere Pakete werden gelesen und verworfen. */
@@ -494,6 +496,19 @@ function sw_json_schreiben($pfad, array $daten)
         return false;
     }
     return true;
+}
+
+/** Wo ein Stand (geraete, haus, haus_lauf, lauscher, takt) jetzt steht: im Datenordner oder, solange der sich nicht
+ *  beschreiben laesst, im Ersatz. */
+function sw_stand_ort($f)
+{
+    return $f !== '' && is_file(meld_merker_ersatz($f)) ? meld_merker_ersatz($f) : $f;
+}
+
+function sw_stand_schreiben($f, array $daten)
+{
+    $js = json_encode($daten, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    return $f !== '' && $js !== false && meld_merker_schreiben($f, $js, 0600) !== '';
 }
 
 /**
@@ -1577,7 +1592,7 @@ function sw_geraete_datei()
 /** Der Geraetezustand; ein fehlender wird mit 'start' = jetzt angelegt (nur im Speicher). */
 function sw_geraete_lesen()
 {
-    $d = sw_json_lesen(sw_geraete_datei());
+    $d = sw_json_lesen(sw_stand_ort(sw_geraete_datei()));
     if (!is_array($d)) {
         $d = array();
     }
@@ -1595,7 +1610,7 @@ function sw_geraete_schreiben(array $d)
     if (!$d['geraete']) {
         $d['geraete'] = new stdClass();
     }
-    return sw_json_schreiben(sw_geraete_datei(), $d);
+    return sw_stand_schreiben(sw_geraete_datei(), $d);
 }
 
 /** Sperre fuer geraete.json und lauscher.json (Lauscher, Minutenlauf, Oberflaeche). Griff oder null. */
@@ -1608,7 +1623,7 @@ function sw_sperre($name)
     if (!is_dir($p['datadir'])) {
         @mkdir($p['datadir'], 0775, true);
     }
-    $s = @fopen($p['datadir'] . '/' . $name . '.lock', 'c');
+    $s = @fopen(meld_ort($p['datadir'] . '/' . $name . '.lock'), 'c');
     if ($s === false) {
         return null;
     }
@@ -1790,7 +1805,7 @@ function sw_haus_lauf_datei()
 /** Die gemerkten Themen: Thema => Praefix. Nur Themen haus/klima/<name>/<feld> ohne # und +. */
 function sw_haus_themen_lesen()
 {
-    $d = sw_json_lesen(sw_haus_datei());
+    $d = sw_json_lesen(sw_stand_ort(sw_haus_datei()));
     $aus = array();
     if (is_array($d) && isset($d['themen']) && is_array($d['themen'])) {
         foreach ($d['themen'] as $t => $f) {
@@ -1806,12 +1821,12 @@ function sw_haus_themen_lesen()
 function sw_haus_themen_schreiben(array $t)
 {
     ksort($t);
-    return sw_json_schreiben(sw_haus_datei(), array('themen' => $t ? $t : new stdClass()));
+    return sw_stand_schreiben(sw_haus_datei(), array('themen' => $t ? $t : new stdClass()));
 }
 
 function sw_haus_lauf_lesen()
 {
-    $d = sw_json_lesen(sw_haus_lauf_datei());
+    $d = sw_json_lesen(sw_stand_ort(sw_haus_lauf_datei()));
     return is_array($d) ? $d : array();
 }
 
@@ -2088,7 +2103,7 @@ function sw_haus_voll_merken()
     }
     $lauf = sw_haus_lauf_lesen();
     unset($lauf['werte'], $lauf['voll_ts']);
-    $ok = sw_json_schreiben(sw_haus_lauf_datei(), $lauf);
+    $ok = sw_stand_schreiben(sw_haus_lauf_datei(), $lauf);
     sw_freigeben($sp);
     return $ok;
 }
@@ -2118,7 +2133,7 @@ function sw_haus_lauf(array $c, array $stand, $zaehler, $jetzt)
         $lauf['aktiv'] = array();
         $lauf['gehalten'] = array();
         unset($lauf['werte'], $lauf['voll_ts']);
-        sw_json_schreiben(sw_haus_lauf_datei(), $lauf);
+        sw_stand_schreiben(sw_haus_lauf_datei(), $lauf);
         sw_freigeben($sp);
         return $lauf;
     }
@@ -2184,7 +2199,7 @@ function sw_haus_lauf(array $c, array $stand, $zaehler, $jetzt)
         }
         $lauf['log_konflikte'] = implode(', ', $konflikte);
     }
-    sw_json_schreiben(sw_haus_lauf_datei(), $lauf);
+    sw_stand_schreiben(sw_haus_lauf_datei(), $lauf);
     sw_freigeben($sp);
     return $lauf;
 }
@@ -2193,7 +2208,7 @@ function sw_haus_lauf(array $c, array $stand, $zaehler, $jetzt)
 function sw_haus_nachraeumen(array $c, $jetzt)
 {
     $f = sw_haus_datei();
-    if ($f === '' || !is_file($f)) {
+    if ($f === '' || !is_file(sw_stand_ort($f))) {
         return null;
     }
     $sp = sw_sperre('haus');
@@ -2205,7 +2220,7 @@ function sw_haus_nachraeumen(array $c, $jetzt)
     list($liste) = sw_haus_zuordnung($c);
     $e = $themen ? sw_haus_abraeumen($themen, $liste, $lauf, $jetzt, false) : null;
     if ($e !== null) {
-        sw_json_schreiben(sw_haus_lauf_datei(), $lauf);
+        sw_stand_schreiben(sw_haus_lauf_datei(), $lauf);
     }
     sw_freigeben($sp);
     return $e;
@@ -2228,7 +2243,7 @@ function sw_haus_folgen(array $neu)
     list($liste) = sw_haus_zuordnung($neu);
     $n = count(sw_haus_verwaist($themen, $liste));
     $e = $themen ? sw_haus_abraeumen($themen, $liste, $lauf, time(), true) : null;
-    sw_json_schreiben(sw_haus_lauf_datei(), $lauf);
+    sw_stand_schreiben(sw_haus_lauf_datei(), $lauf);
     sw_freigeben($sp);
     if ($e === null) {
         return array('', 'ok');
@@ -2404,7 +2419,7 @@ function sw_lauscher_datei()
 /** Die letzte Sitzung je Platz (a, b). */
 function sw_lauscher_lesen()
 {
-    $d = sw_json_lesen(sw_lauscher_datei());
+    $d = sw_json_lesen(sw_stand_ort(sw_lauscher_datei()));
     return is_array($d) ? $d : array();
 }
 
@@ -2413,7 +2428,7 @@ function sw_lauscher_merken($platz, array $z)
     $sp = sw_sperre('geraete');
     $d = sw_lauscher_lesen();
     $d[$platz] = $z;
-    sw_json_schreiben(sw_lauscher_datei(), $d);
+    sw_stand_schreiben(sw_lauscher_datei(), $d);
     sw_freigeben($sp);
 }
 
@@ -2524,7 +2539,7 @@ function sw_lauschen(array $c, $bis, $platz)
         }
     }
     sw_mq_trennen($s);
-    sw_meld_broker_lauf('ok', $c);     // 0.9.2: angemeldet - nach einem Ausfall die Meldung 'wieder erreichbar'
+    sw_meld_broker_lauf('ok', $c, $z['start']);     // 0.9.2: angemeldet - nach einem Ausfall die Meldung 'wieder erreichbar'
     $z['lage'] = $lage;
     $z['ende'] = time();
     sw_lauscher_merken($platz, $z);
@@ -2560,7 +2575,7 @@ function sw_lauscher_lauf()
         @mkdir($p['datadir'], 0775, true);
     }
     foreach (array('a', 'b') as $platz) {
-        $h = @fopen($p['datadir'] . '/lausch_' . $platz . '.lock', 'c');
+        $h = @fopen(meld_ort($p['datadir'] . '/lausch_' . $platz . '.lock'), 'c');
         if ($h === false) {
             continue;
         }
@@ -2584,7 +2599,7 @@ function sw_takt_datei()
 
 function sw_takt_lesen()
 {
-    $d = sw_json_lesen(sw_takt_datei());
+    $d = sw_json_lesen(sw_stand_ort(sw_takt_datei()));
     return is_array($d) ? $d : array();
 }
 
@@ -2609,7 +2624,7 @@ function sw_minutenlauf()
     if (!is_dir($p['datadir'])) {
         @mkdir($p['datadir'], 0775, true);
     }
-    $sperre = @fopen($p['datadir'] . '/takt.lock', 'c');
+    $sperre = @fopen(meld_ort($p['datadir'] . '/takt.lock'), 'c');
     if ($sperre === false) {
         return array('ende' => 'sperre_fehlt');
     }
@@ -2628,7 +2643,7 @@ function sw_minutenlauf()
     $zaehler = isset($alt['zaehler']) ? ((int) $alt['zaehler'] + 1) % 1000 : 0;
     $sp = sw_sperre('geraete');
     $stand = sw_geraete_lesen();
-    if (!is_file(sw_geraete_datei())) {
+    if (!is_file(sw_stand_ort(sw_geraete_datei()))) {
         sw_geraete_schreiben($stand);           // legt 'start' fest (Startsperre)
     }
     sw_freigeben($sp);
@@ -2641,7 +2656,7 @@ function sw_minutenlauf()
     $takt = array('ts' => $jetzt, 'zaehler' => $zaehler, 'haus' => !empty($c['haus_klima_ein']) ? 1 : 0,
                   'lage' => (is_array($lauf) && isset($lauf['sitzung']['lage'])) ? (string) $lauf['sitzung']['lage'] : '-',
                   'geraete' => count($stand['geraete']));
-    sw_json_schreiben(sw_takt_datei(), $takt);
+    sw_stand_schreiben(sw_takt_datei(), $takt);
     flock($sperre, LOCK_UN);
     fclose($sperre);
     return array('ende' => 'gelaufen') + $takt;
@@ -2873,8 +2888,8 @@ function sw_gesund_lage()
  *
  * Auftrag des Hausherrn 23.11.2026, Entscheidungen 23./24.11.2026: dieselben Anlaesse wie die Ansage, eigener Haken je
  * Anlass, ab Werk aus; Sperre, Bremse und Versand im Modul. Die Erkennung laeuft auch ohne Ausgabeart, wenn eine Meldung
- * eingeschaltet ist (sw_meld_aktiv()), und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
- * (sw_meld_will()); der Sender trennt die Wege wieder (sw_meld_nur_ansage()).
+ * eingeschaltet ist (sw_meld_aktiv()), und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will;
+ * der Sender trennt die Wege wieder.
  */
 
 /** Die meldbaren Anlaesse: Name => Beschriftung (dieselben wie die Ansage). */
@@ -2918,30 +2933,10 @@ function sw_meld_aktiv($cfg = null)
     return meld_irgendein_an(sw_meld_block($cfg));
 }
 
-/** Will die Ansage ODER die Meldung diesen Anlass? */
-function sw_meld_will($a, $cfg = null)
-{
-    if ($cfg === null) { $cfg = sw_config(false); }
-    return sw_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(sw_meld_block($cfg), (string) $a);
-}
-
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */
 function sw_meld_k()
 {
     return array('plugin' => (string) sw_paths()['plugin'], 'ordner' => (string) sw_paths()['datadir'], 'home' => (string) sw_paths()['lbhome'], 'name' => 'Shelly-Weiche', 't' => function ($s) { return sw_t($s); });
-}
-
-/** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */
-function sw_meld_nur_ansage(array $l, $cfg = null)
-{
-    if ($cfg === null) { $cfg = sw_config(false); }
-    $anl = sw_meld_anlaesse();
-    $aus = array();
-    foreach ($l as $e) {
-        if (is_array($e) && array_key_exists(meld_anlass_von($e), $anl) && !sw_ansage_anlass_sprache(meld_anlass_von($e), $cfg)) { continue; }
-        $aus[] = $e;
-    }
-    return $aus;
 }
 
 /** Die Eintraege an SignalBot melden. Protokoll: eine Zeile, wenn gesendet oder gescheitert (nie der Text). */
@@ -2996,10 +2991,11 @@ function sw_meld_dauer($sek)
 
 /**
  * Die Flanke des Brokers fuer die Meldung (0.9.2, Entscheidung des Hausherrn 24.11.2026 "Nur 'wieder da' mit Dauer"):
- * aus dem Lauscher mit der Lage der Anmeldung. Nicht ok: Merker meld_broker.json {weg_seit} beim ersten Fehlschlag (ein
- * vorhandener bleibt). Ok mit Merker: eine Nachricht broker_wieder mit der Dauer, Merker weg. Unter der Sperre meld_broker
- * (zwei Lauscher ueberlappen). Kein Anlass an (Block oder Haken aus): nichts senden, Merker verworfen. Rueckgabe aus, weg,
- * nichts, die Regel des Moduls oder die Lage der Quittung.
+ * aus dem Lauscher mit der Lage und dem Zeitpunkt der Anmeldung. Nicht ok: Merker meld_broker.json {weg_seit, zuletzt}.
+ * Ok mit Merker: ab SW_BROKER_WEG Dauer eine Nachricht broker_wieder, Merker weg. Es zaehlt nur beobachtete Zeit: Lagen
+ * zwischen zwei Versuchen mehr als 10 Minuten, gehoeren sie nicht zum Ausfall; springt die Uhr zurueck, wandert der Beginn
+ * mit. Unter der Sperre meld_broker (zwei Lauscher ueberlappen). Kein Anlass an (Block oder Haken aus): nichts senden, Merker verworfen. Rueckgabe aus, weg,
+ * nichts, kurz, die Regel des Moduls oder die Lage der Quittung.
  */
 function sw_meld_broker($lage, $cfg = null, $jetzt = null)
 {
@@ -3008,30 +3004,37 @@ function sw_meld_broker($lage, $cfg = null, $jetzt = null)
     $d = (string) sw_paths()['datadir'];
     if ($d === '') { return 'aus'; }
     $f = $d . '/meld_broker.json';
-    if (!is_array($cfg) || !sw_meld_aktiv($cfg)) { if (is_file($f)) { @unlink($f); } return 'aus'; }
+    if (!is_array($cfg) || !sw_meld_aktiv($cfg)) { meld_merker_schreiben($f, ''); return 'aus'; }
     $sp = sw_sperre('meld_broker');
-    $m = sw_json_lesen($f);
+    $m = json_decode(meld_merker_lesen($f), true);
+    $jetzt = (int) $jetzt;
     $seit = (is_array($m) && isset($m['weg_seit']) && is_int($m['weg_seit'])) ? $m['weg_seit'] : 0;
+    $zuletzt = (is_array($m) && isset($m['zuletzt']) && is_int($m['zuletzt'])) ? $m['zuletzt'] : $jetzt;
+    $luecke = $jetzt - $zuletzt;
+    if ($luecke >= 0 && $luecke <= 600) { $luecke = 0; }
     if ((string) $lage !== 'ok') {
-        if ($seit === 0) { sw_json_schreiben($f, array('weg_seit' => (int) $jetzt)); }
+        meld_merker_schreiben($f, json_encode(array('weg_seit' => $seit === 0 ? $jetzt : min($jetzt, $seit + $luecke), 'zuletzt' => $jetzt)), 0600);
         sw_freigeben($sp);
         return 'weg';
     }
-    if ($seit === 0) { sw_freigeben($sp); return 'nichts'; }
-    @unlink($f);
+    // Bis zu einer Sitzungslaenge vor dem letzten Fehlversuch: der andere Lauscher war noch angemeldet. Mehr ist ein Uhrsprung.
+    if ($seit === 0 || ($luecke < 0 && -$luecke <= 2 * SW_LAUSCH_MAX)) { sw_freigeben($sp); return 'nichts'; }
+    meld_merker_schreiben($f, '');
     sw_freigeben($sp);
+    $dauer = $jetzt - $luecke - $seit;
+    if ($dauer < SW_BROKER_WEG) { return 'kurz'; }
     $a = sw_meld_senden(array(array('schluessel' => 'broker_wieder', 'anlass' => 'broker_wieder',
-                                    'text' => sprintf(sw_t('SW_MELD.WIEDER'), sw_meld_dauer((int) $jetzt - $seit)))), $cfg);
+                                    'text' => sprintf(sw_t('SW_MELD.WIEDER'), sw_meld_dauer($dauer)))), $cfg);
     if (!is_array($a)) { return 'aus'; }
     if ($a['regel'] !== '') { return $a['regel']; }
     return (is_array($a['q']) && isset($a['q']['lage'])) ? (string) $a['q']['lage'] : 'gesendet';
 }
 
 /** Abgeschirmt fuer den Lauscher: ein Fehler der Meldung haelt ihn nie auf (eine Protokollzeile, nie ein Wert). */
-function sw_meld_broker_lauf($lage, $cfg = null)
+function sw_meld_broker_lauf($lage, $cfg = null, $jetzt = null)
 {
     try {
-        return sw_meld_broker($lage, $cfg);
+        return sw_meld_broker($lage, $cfg, $jetzt);
     } catch (Throwable $e) {
         sw_log('Meldung an SignalBot: ' . get_class($e));
         return 'fehler';

@@ -1,10 +1,17 @@
 # Shelly-Weiche – LoxBerry-Plugin
 
-Fassung 0.9.6.
+Fassung 0.9.7.
 
 Shelly H&T Gen3 (Batteriefühler für Temperatur und Feuchte) melden sich mit eigenem MQTT am Broker des LoxBerry. Ihre Messwerte kommen als JSON-RPC-Benachrichtigung unter `<präfix>/events/rpc`, **nicht zurückbehalten** und nur in den kurzen Augenblicken, in denen das Gerät aufwacht. Wer später fragt, bekommt nichts; zurückbehalten ist nur `<präfix>/online`, und das steht im Schlaf auf `false`.
 
 Die Shelly-Weiche hört diese Meldungen mit, merkt sich je Gerät die letzten Werte und gibt sie – nur wenn Sie es einschalten, ab Werk aus – unter `haus/klima/<name>/…` an andere Plugins weiter (Raumklima, Sprachsteuerung, SignalBot). Dem Miniserver liefert sie nichts; das MQTT-Gateway abonniert die Themen der Geräte weiter wie bisher.
+
+## Neu in 0.9.7
+
+- **Berichtigt – „MQTT-Broker wieder erreichbar“ nach einem kurzen Aussetzer:** Die Meldung an SignalBot kommt erst, wenn der Broker mindestens fünf Minuten nicht erreichbar war. Bisher genügte ein einziger gescheiterter Verbindungsversuch, etwa während der LoxBerry hochfuhr.
+- Die genannte Dauer enthält nur die Zeit, in der die Weiche den Broker auch wirklich vergeblich gerufen hat. Bisher zählte es mit, wenn der LoxBerry ausgeschaltet war. Wird die Uhr während des Ausfalls zurückgestellt, kommt die Meldung trotzdem.
+- Lässt sich der Datenordner nicht beschreiben, kommt „MQTT-Broker wieder erreichbar“ trotzdem genau einmal. Bisher kam die Meldung dann jede Stunde wieder oder gar nicht.
+- **Volle oder gesperrte Speicherkarte:** Ließ sich der Datenordner nicht beschreiben, gingen unter `haus/klima` die alten Messwerte weiter, und der Healthcheck meldete einen stehenden Lauf. Jetzt kommen die neuen Werte an, und der Healthcheck nennt den Datenordner als Grund.
 
 ## Neu in 0.9.6
 
